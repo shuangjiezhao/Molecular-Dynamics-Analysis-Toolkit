@@ -150,6 +150,16 @@ def test_distance_from_several_atoms(tmp_path):
     assert 'nearest of 2 groups' in result.origin and '6.0 and 9.0' in result.energy_zero
 
 
+def test_error_includes_the_volume(tmp_path):
+    framework = np.array([[0.5, 0.5, 0.5]]) @ CELL
+    coordinate = make(tmp_path, lambda points: np.zeros(len(points)), 'distance', [1], framework, num_ions=400)
+    bins = np.arange(4.0, 6.1, 0.5)
+    few, many = (coordinate.calculate_pmf(bins, num_reference=number).table for number in (20_000, 2_000_000))
+    volume = 4 / 3 * np.pi * np.diff(bins ** 3) / abs(np.linalg.det(CELL))
+    assert np.all(few['error'] >= coordinate.kT / np.sqrt(1.3 * 20_000 * volume))
+    assert np.all(few['error'] > many['error'])
+
+
 def test_height_inside_a_pore(tmp_path):
     framework = np.concatenate([ring(12.0), layer(0.5)])
 

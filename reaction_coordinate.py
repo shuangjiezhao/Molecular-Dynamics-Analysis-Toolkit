@@ -17,6 +17,7 @@ from scipy.spatial import cKDTree
 
 from abf import warn_if_biased
 from cof_analyzer import BOLTZMANN
+from distributions import warn_if_volume_uncertain
 from trajectory import Trajectory, Unwrapper, select_by_number, select_ions
 from utils import minimum_image_distances, perpendicular_heights
 
@@ -262,8 +263,9 @@ class ReactionCoordinate:
                       the middle of the pore
 
         The volume is measured with num_reference random points that are analyzed
-        in the same way as the ions. The error is the standard error between
-        num_blocks consecutive parts of the trajectory. Bins never visited are inf.
+        in the same way as the ions. The error combines the standard error between
+        num_blocks consecutive parts of the trajectory and the error of the volume.
+        Bins never visited are inf.
 
         This counts positions, so it is only right for an unbiased trajectory. For
         an ABF run, use abf.read_abf().
@@ -294,14 +296,17 @@ class ReactionCoordinate:
             edges = np.linspace(-max(heights) / 2, max(heights) / 2, bins + 1)
         else:
             edges = np.linspace(0, all_values.max(), bins + 1)
-        available = np.histogram(reference, edges)[0] / len(reference)
+        reference_counts = np.histogram(reference, edges)[0]
+        available = np.where(reference_counts > 0, reference_counts / len(reference), np.nan)
         samples = np.histogram(all_values, edges)[0]
+        warn_if_volume_uncertain(reference_counts, samples)
         blocks = []
         for part in np.array_split(np.array(values), num_blocks):
             blocks.append(np.histogram(part[~np.isnan(part)], edges)[0] / max(1, np.sum(~np.isnan(part))))
         with np.errstate(divide='ignore', invalid='ignore'):
             density = samples / len(all_values) / available
             error = self.kT * np.std(blocks, axis=0, ddof=1) / np.sqrt(num_blocks) / (samples / len(all_values))
+            error = np.hypot(error, self.kT / np.sqrt(reference_counts))
             pmf = -self.kT * np.log(density)
 
         if isinstance(energy_zero, str):

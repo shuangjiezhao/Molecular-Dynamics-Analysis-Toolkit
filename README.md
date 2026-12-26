@@ -90,7 +90,7 @@ unwrap_trajectory("trajectory.dcd", "unwrapped.dcd", "topology.psf")
 
    The cell is read from the trajectory, or from the `Lattice` entry of an extended `.xyz` file. A `.dcd` box holds only lengths and angles, so a must lie along x and b in the xy plane. Otherwise pass `cell_vectors`, as a 3 x 3 matrix or `[a, b, c, alpha, beta, gamma]`. For diffusion in a cell that changes size, unwrap with `method="displacement"`.
 
-   **LAMMPS**: pass the dump file directly, with a data file as `topology_file` if you need atom names. The atoms may be in any order, and the coordinates wrapped, unwrapped or scaled (`x`, `xu`, `xs`, `xsu`). The dump needs the column `id`. Ions can be chosen by type, such as `"type 5"`.
+   **LAMMPS**: pass the dump file directly, with a data file as `topology_file` if you need atom names. The atoms may be in any order, and the coordinates wrapped, unwrapped or scaled (`x`, `xu`, `xs`, `xsu`). The dump needs the column `id`. Ions can be chosen by type, such as `"type 5"`. If LAMMPS flips a strongly tilted cell during the run, the atoms are still followed correctly.
 
    **AMS**: convert the trajectory first. This also returns the time between frames for the functions below.
 ```python
@@ -162,7 +162,7 @@ sites = ReactionCoordinate("trajectory.dcd", "CL", kind="distance", origin=[[15]
    | `origin` | Where x is 0 | `"pore"`, atom numbers, several groups, or `{"point": [x, y, z]}` |
    | `energy_zero` | Where the PMF is 0 | `"even"` (evenly spread ions), `"minimum"`, or a range of x |
 
-   The origin moves with the framework in every frame, so drift does not smear the PMF. All PMFs are corrected for the volume at each x, and have error bars from parts of the trajectory. With solvent, pass the COF atoms as `framework_indices`.
+   The origin moves with the framework in every frame, so drift does not smear the PMF. All PMFs are corrected for the volume at each x, and have error bars. The volume is measured with random points: if a warning says that there are too few, increase `num_reference`. With solvent, pass the COF atoms as `framework_indices`.
 
 3. Halide Interaction Analysis
 ```python
