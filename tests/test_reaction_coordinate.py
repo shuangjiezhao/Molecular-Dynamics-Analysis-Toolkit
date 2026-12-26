@@ -1,4 +1,6 @@
 """Known answers for the origin and for the PMF along each coordinate."""
+import warnings
+
 import matplotlib.pyplot as plt
 import MDAnalysis as mda
 import numpy as np
@@ -202,3 +204,36 @@ def test_bad_input(tmp_path):
         good.calculate_pmf(energy_zero='bulk')
     with pytest.raises(ValueError, match='energy zero is not defined'):
         good.calculate_pmf(energy_zero=(500, 600))
+
+
+def slow_ions(path, step, num_frames=320, num_ions=40):
+    """Ions without a potential that move by about step (fraction of the cell) per frame."""
+    random = np.random.default_rng(3)
+    framework = layer(0.5)
+    names = ['C'] * len(framework) + ['CL'] * num_ions
+    universe = mda.Universe.empty(len(names), n_residues=1, atom_resindex=[0] * len(names), trajectory=True)
+    universe.add_TopologyAttr('name', names)
+    universe.add_TopologyAttr('resname', ['LIG'])
+    universe.dimensions = cell_to_cellpar(CELL)
+    trajectory, topology = str(path / 'slow.dcd'), str(path / 'slow.pdb')
+    fractions = random.random((num_ions, 3))
+    with mda.Writer(trajectory, len(names)) as writer:
+        for _ in range(num_frames):
+            fractions = (fractions + step * random.normal(size=fractions.shape)) % 1
+            universe.atoms.positions = np.concatenate([framework, fractions @ CELL])
+            writer.write(universe.atoms)
+    universe.atoms.write(topology)
+    return ReactionCoordinate(trajectory, 'CL', 'height', list(range(1, len(framework) + 1)), topology)
+
+
+@pytest.mark.parametrize('step, too_slow', [(0.003, True), (0.5, False)])
+def test_slow_ions_give_a_warning_about_the_error_bars(tmp_path, step, too_slow):
+    """Blocks of slow ions are not independent, so their spread underestimates the error."""
+    coordinate = slow_ions(tmp_path, step)
+    with pytest.warns() as caught:
+        warnings.warn('placeholder so that no warning at all is also allowed')
+        table = coordinate.calculate_pmf(bins=12, num_reference=50_000).table
+    assert any('error bars are too small' in str(warning.message) for warning in caught) == too_slow
+    if too_slow:
+        # the ions hardly moved, so the true error is that of 40 independent positions: about kT * sqrt(12 / 40)
+        assert np.median(table['error']) < 0.5 * coordinate.kT * np.sqrt(12 / 40)
