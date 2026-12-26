@@ -3,7 +3,14 @@ import matplotlib.pyplot as plt
 from utils import correct_pbc, load_xyz_with_numpy
 
 def extract_z_coordinates_with_pbc(xyz_file_path, atom_indices_1_based, c_vector_length):
+    """Return z(t) of the chosen atoms without jumps at the cell boundary, and the number of frames.
+
+    For a tilted cell, c_vector_length is the z component of the c vector, not its length.
+    """
     data, num_atoms, num_frames = load_xyz_with_numpy(xyz_file_path)
+    for index in atom_indices_1_based:
+        if not 1 <= index <= num_atoms:
+            raise ValueError(f"Atom index {index} is outside 1 to {num_atoms} (indices start at 1)")
     atom_indices = [index - 1 for index in atom_indices_1_based]
     z_coords_multi_corrected = []
 
