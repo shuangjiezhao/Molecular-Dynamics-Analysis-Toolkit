@@ -32,6 +32,10 @@ This collection includes a variety of Python functions and classes for analyzing
      - Mean square displacement and diffusion coefficient, along the pore and in the plane.
      - Residence time at the N sites and hops between them.
      - Finds trapped ions: where, how long, and near which group.
+   - HydrationAnalyzer and read_hydration_file():
+     - Hydration number of ions inside and outside a membrane, and the dehydration in percent.
+   - read_abf():
+     - PMF from an ABF run with Colvars, with the barriers and the parts that were not sampled enough.
 
 4. Data Visualization
 
@@ -47,7 +51,7 @@ This collection includes a variety of Python functions and classes for analyzing
 
 ## Features
 
-- **Coordinate Processing**: Handles `.xyz` files and applies periodic boundary corrections.
+- **Coordinate Processing**: Handles `.xyz` files, LAMMPS dump files, AMS trajectories and the formats of MDAnalysis, and applies periodic boundary corrections.
 - **Anion and Ion Analysis**:
   - Analyze distances and potential of mean force (PMF) for anions relative to molecular frameworks.
   - Track and compare halide ion interactions across time.
@@ -83,6 +87,15 @@ unwrap_trajectory("trajectory.dcd", "unwrapped.dcd", "topology.psf")
    It warns if the last frame is cut off, frames are repeated after a restart, bonds in the topology are far too long (wrong cell or atom order), or atoms move too far between frames to be followed.
 
    The cell is read from the trajectory, or from the `Lattice` entry of an extended `.xyz` file. A `.dcd` box holds only lengths and angles, so a must lie along x and b in the xy plane. Otherwise pass `cell_vectors`, as a 3 x 3 matrix or `[a, b, c, alpha, beta, gamma]`. For diffusion in a cell that changes size, unwrap with `method="displacement"`.
+
+   **LAMMPS**: pass the dump file directly, with a data file as `topology_file` if you need atom names. The atoms may be in any order, and the coordinates wrapped, unwrapped or scaled (`x`, `xu`, `xs`, `xsu`). The dump needs the column `id`. Ions can be chosen by type, such as `"type 5"`.
+
+   **AMS**: convert the trajectory first. This also returns the time between frames for the functions below.
+```python
+from ams import convert_ams_trajectory
+
+frame_time_ps = convert_ams_trajectory("ams.rkf", "trajectory.xyz")
+```
 
 1. Analyze Z-Displacement with Periodic Boundaries
 ```python
@@ -182,7 +195,40 @@ print(ions.find_trapped_ions(radius=2.0, groups={"N": [1, 2, 3], "OH": [10, 11]}
    - Diffusion is given along the pore (the c vector, or `axis`), in the plane perpendicular to it, and in total. Only use D if `exponent` is close to 1. Inside a narrow pore the motion in the plane is confined, so it has no D.
    - Trapped ions are searched everywhere, not only at the N sites. `status` is `trapped` if the ion moves enough to leave but stays, and `slow` if the trajectory is too short to tell. Defaults: stays within 2 Å for a quarter of the trajectory, and at least 15 times longer than a free ion with the same small motions would. All three can be changed.
 
-5. Generate Interaction Comparison Plots
+5. Hydration Number Inside and Outside a Membrane
+```python
+from hydration import HydrationAnalyzer, read_hydration_file
+
+# From a trajectory. membrane: only the COF atoms, without water and ions
+analyzer = HydrationAnalyzer("dump.lammpstrj", "type 5", membrane="type 1 2 3", frame_time_ps=2.0, topology_file="system.data")
+r, g_r, edges, coordination = analyzer.calculate_rdf()   # cutoff: first minimum of g(r)
+hydration = analyzer.calculate(cutoff=3.5, analysis_start_ns=1.6)
+
+# Or from a LAMMPS output file with the columns step, inside, outside
+hydration = read_hydration_file("coordination_numbers.dat", timestep_fs=2.0, analysis_start_ns=1.6)
+
+print(hydration.summary())
+hydration.plot()
+hydration.save("hydration.csv")
+```
+   - An ion is inside if it is between the lowest and the highest membrane atom in the same frame, so the limits follow the membrane. `surface_width` leaves out ions close to either surface.
+   - `standard_error` says how well the average is known, and accounts for frames that are not independent. `fluctuation` is the standard deviation between frames. It is not the error of the average.
+
+6. PMF from an ABF Run
+```python
+from abf import read_abf
+
+pmf = read_abf("abf_output.czar.pmf", "abf_output.zcount", membrane="cof_boundaries.dat")
+print(pmf)          # wells, barriers in both directions, and how much of the membrane was sampled
+pmf.plot()
+```
+   - x = 0 is the center of the membrane. `membrane` is a file with the columns step, lowest z and highest z, or `(low, high)`.
+   - Use `.czar.pmf` with `.zcount`. The files `.pmf` and `.count` of an extended ABF run belong to an extra variable, not to the ion.
+   - If the ion did not cross the membrane, the barrier for crossing is not known, and the output says so.
+   - If the Colvars input has `harmonicWalls` inside the grid, pass the part between the walls as `valid_range`. Beyond a wall, the PMF contains the energy of the wall.
+   - Do not use the PMF functions of section 2 on a biased trajectory (ABF, metadynamics, umbrella sampling). They count positions, which is only right without a bias.
+
+7. Generate Interaction Comparison Plots
 ```python
 from interaction_plotter import compare_halide_interactions
 
@@ -208,6 +254,8 @@ python -m pytest tests
 - Seaborn
 - ASE
 - MDAnalysis
+- SciPy
+- PLAMS, only for AMS trajectories (`pip install plams`)
 
 ## License
 This project is licensed under the MIT License.

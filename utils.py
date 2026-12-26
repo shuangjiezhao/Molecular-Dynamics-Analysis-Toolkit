@@ -146,18 +146,24 @@ def perpendicular_heights(cell_vectors):
     return 1 / np.linalg.norm(np.linalg.inv(cell_vectors), axis=0)
 
 
-def periodic_images(sites, cell_vectors, cutoff):
-    """All periodic images of the sites that can be within the cutoff of a point in the cell."""
+def periodic_images(sites, cell_vectors, cutoff, return_indices=False):
+    """All periodic images of the sites that can be within the cutoff of a point in the cell.
+
+    With return_indices=True, also returns the index of the site of each image.
+    """
     margins = cutoff / perpendicular_heights(cell_vectors)
     ranges = [np.arange(-n, n + 1) for n in np.ceil(margins).astype(int)]
     fractions = np.dot(apply_periodic_boundaries(sites, cell_vectors), np.linalg.inv(cell_vectors))
+    indices = np.arange(len(fractions))
     for axis, (margin, shifts) in enumerate(zip(margins, ranges)):
         fractions = np.repeat(fractions[None], len(shifts), axis=0)
         fractions[:, :, axis] += shifts[:, None]
         fractions = fractions.reshape(-1, 3)
+        indices = np.tile(indices, len(shifts))
         inside = (fractions[:, axis] > -margin - 1e-6) & (fractions[:, axis] < 1 + margin + 1e-6)
-        fractions = fractions[inside]
-    return np.dot(fractions, cell_vectors)
+        fractions, indices = fractions[inside], indices[inside]
+    images = np.dot(fractions, cell_vectors)
+    return (images, indices) if return_indices else images
 
 
 def minimum_image_distances(points1, points2, cell_vectors):

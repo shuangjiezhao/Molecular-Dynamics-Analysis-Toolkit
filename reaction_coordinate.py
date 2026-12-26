@@ -15,6 +15,7 @@ from scipy.optimize import minimize
 from scipy.sparse.csgraph import breadth_first_order, minimum_spanning_tree
 from scipy.spatial import cKDTree
 
+from abf import warn_if_biased
 from cof_analyzer import BOLTZMANN
 from trajectory import Trajectory, Unwrapper, select_by_number, select_ions
 from utils import minimum_image_distances, perpendicular_heights
@@ -263,9 +264,13 @@ class ReactionCoordinate:
         The volume is measured with num_reference random points that are analyzed
         in the same way as the ions. The error is the standard error between
         num_blocks consecutive parts of the trajectory. Bins never visited are inf.
+
+        This counts positions, so it is only right for an unbiased trajectory. For
+        an ABF run, use abf.read_abf().
         """
         if not (energy_zero in ('even', 'minimum') if isinstance(energy_zero, str) else np.shape(energy_zero) == (2,)):
             raise ValueError("energy_zero must be 'even', 'minimum' or a range (low, high)")
+        warn_if_biased(self.trajectory.files)
         num_frames = self.trajectory.num_frames - self.start_frame
         if num_frames < num_blocks:
             raise ValueError(f"{num_frames} frames are too few for {num_blocks} blocks")
