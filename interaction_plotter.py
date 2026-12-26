@@ -9,6 +9,9 @@ def compare_halide_interactions(interaction_files):
     interaction_files maps a halide name to a csv file written by
     HalideInteractionAnalyzer.run_analysis(output_prefix=...). Draws a boxplot
     and a KDE, and returns the interactions as a table (halide, interactions).
+
+    The counts are totals, so only compare systems with the same number of N
+    atoms and halide ions, each with a cutoff that suits its halide.
     """
     tables = []
     for halide, csv_file in interaction_files.items():
