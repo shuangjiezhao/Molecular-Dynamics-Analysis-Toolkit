@@ -2,6 +2,7 @@ import warnings
 
 import numpy as np
 import matplotlib.pyplot as plt
+from abf import warn_if_biased
 from distributions import proximal_distribution, radial_distribution
 from trajectory import Trajectory, select_by_number, select_sites
 from utils import calculate_minimum_distance, minimum_image_distances
@@ -57,6 +58,7 @@ class COFAnalyzer:
         remove_drift=True measures the position along c relative to the N atoms,
         so that a framework that moves as a whole does not smear the result.
         """
+        warn_if_biased(self.trajectory.files)
         distances = []
         z_positions = []
         previous = None
@@ -109,6 +111,7 @@ class COFAnalyzer:
         Zero means as dense as anions spread evenly over the cell, and negative
         means more dense. Bins never visited are inf.
         """
+        warn_if_biased(self.trajectory.files)
         bin_centers, density = proximal_distribution(self._iterate(anion_name, start_frame), bins)
         return bin_centers, self._to_pmf(density)
 
@@ -120,6 +123,7 @@ class COFAnalyzer:
 
     def calculate_rdf_pmf(self, anion_name, r_max=10.0, bins=100, start_frame=0):
         """Return bin centers and -kT ln g(r) in kcal/mol, using all N atoms and not only the nearest."""
+        warn_if_biased(self.trajectory.files)
         bin_centers, g_r, _, _ = self.calculate_rdf(anion_name, r_max, bins, start_frame)
         return bin_centers, self._to_pmf(g_r)
 

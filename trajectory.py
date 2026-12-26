@@ -14,6 +14,7 @@ from ase.geometry import cell_to_cellpar
 from MDAnalysis.lib.mdamath import triclinic_vectors
 from scipy.spatial import cKDTree
 
+from lammps_dump import is_lammps_data, is_lammps_dump, load_dump, names_from_masses
 from utils import apply_periodic_boundaries, periodic_images, perpendicular_heights, read_xyz_info
 
 
@@ -82,12 +83,18 @@ def select_by_number(universe, indices_1_based):
 
 
 def select_ions(universe, ion):
-    """The atoms with this name (in upper or lower case), or with these atom numbers."""
+    """The atoms with this name (in upper or lower case), with a LAMMPS type ('type 5'), or with these numbers."""
     if not isinstance(ion, str):
         return select_by_number(universe, ion)
     atoms = universe.atoms
+    if ion.startswith('type '):
+        ions = atoms[atoms.types == ion[5:].strip()] if hasattr(atoms, 'types') else []
+        if len(ions) == 0:
+            raise ValueError(f"No atoms of {ion}")
+        return ions
     if not hasattr(atoms, 'names'):
-        raise ValueError("The file has no atom names. Pass a topology_file, such as a psf or pdb file")
+        raise ValueError("The file has no atom names. Pass a topology_file, such as a psf, pdb or LAMMPS data file, "
+                         "or use 'type 5'")
     ions = atoms[np.array([name.upper() == ion.upper() for name in atoms.names])]
     if len(ions) == 0:
         raise ValueError(f"No atoms named {ion}. Names in the file: {', '.join(sorted(set(atoms.names)))}")
@@ -98,6 +105,8 @@ def select_sites(universe, n_indices=None):
     """The N atoms with these atom numbers, or every atom named N."""
     if n_indices is not None:
         return select_by_number(universe, n_indices)
+    if not hasattr(universe.atoms, 'names'):
+        raise ValueError("The file has no atom names. Pass n_indices or a topology_file")
     sites = universe.select_atoms("name N")
     numbered = sorted({name for name in universe.atoms.names if name[:1] == 'N' and name[1:].isdigit()})
     if len(sites) == 0:
@@ -119,6 +128,7 @@ class Trajectory:
 
     def __init__(self, trajectory_file, topology_file=None, cell_vectors=None):
         files = trajectory_file if isinstance(trajectory_file, (list, tuple)) else [trajectory_file]
+        self.files = [str(file) for file in files]
         self.name = ', '.join(str(file) for file in files)
         for file in list(files) + ([topology_file] if topology_file is not None else []):
             if not os.path.isfile(file):
@@ -131,8 +141,22 @@ class Trajectory:
             if str(file).lower().endswith('.dcd'):
                 _check_dcd_size(file)
 
-        self.universe = (mda.Universe(trajectory_file) if topology_file is None
-                         else mda.Universe(topology_file, trajectory_file))
+        dumps = [is_lammps_dump(file) for file in files]
+        if any(dumps):
+            if not all(dumps):
+                raise ValueError("LAMMPS dump files cannot be combined with other files")
+            self.universe, incomplete = load_dump(files, topology_file)
+            for file in incomplete:
+                warnings.warn(f"{file}: the last frame is incomplete and was skipped")
+        elif topology_file is None:
+            self.universe = mda.Universe(trajectory_file)
+        else:
+            options = {'topology_format': 'DATA'} if is_lammps_data(topology_file) else {}
+            self.universe = mda.Universe(topology_file, trajectory_file, **options)
+        atoms = self.universe.atoms
+        if not hasattr(atoms, 'names') and hasattr(atoms, 'types') and np.any(getattr(atoms, 'masses', 0) > 1.5):
+            # A LAMMPS data file has masses but no names
+            self.universe.add_TopologyAttr('names', names_from_masses(atoms.masses))
         self.num_frames = len(self.universe.trajectory)
         if len(xyz_files) == len(files):
             if sum(info['num_frames'] for info in xyz_files) != self.num_frames:
