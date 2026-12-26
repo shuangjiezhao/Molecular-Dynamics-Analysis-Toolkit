@@ -26,6 +26,8 @@ This collection includes a variety of Python functions and classes for analyzing
      - Generates per-step interaction data and rolling trends.
      - Saves results as CSV files and visualizes interaction patterns.
     
+   - ReactionCoordinate:
+     - PMF along a chosen coordinate, with its zero attached to a pore center, a layer or a group of atoms.
    - IonDynamics:
      - Mean square displacement and diffusion coefficient, along the pore and in the plane.
      - Residence time at the N sites and hops between them.
@@ -119,6 +121,33 @@ analyzer.plot_pmf(*analyzer.calculate_pmf(z_positions), xlabel="Position along c
 
    Pass `cell_vectors=None` for a constant pressure run, `n_indices` to use only the charged N atoms, `start_frame` to skip the equilibration, and `remove_drift=True` if the framework moves along c.
    A trajectory that holds atom names, such as `.xyz`, does not need `topology_file`.
+
+   **Choose the reaction coordinate and its zero**
+```python
+from reaction_coordinate import ReactionCoordinate
+
+# Distance from the pore axis; 0 is the pore center, found automatically
+pore = ReactionCoordinate("trajectory.dcd", "CL", kind="radial", origin="pore", topology_file="topology.psf")
+pmf = pore.calculate_pmf(energy_zero=(0, 3))   # energy 0 is the average within 3 Å of the center
+print(pmf)                                     # states the x axis, its zero and the energy zero
+pmf.plot()
+pmf.save("pmf_radial.csv")
+
+# Height above one COF layer (atoms 1 to 72)
+layer = ReactionCoordinate("trajectory.dcd", "CL", kind="height", origin=range(1, 73), topology_file="topology.psf")
+
+# Distance from the nearest charged N; the double brackets make each N its own origin
+sites = ReactionCoordinate("trajectory.dcd", "CL", kind="distance", origin=[[15], [48]], topology_file="topology.psf")
+```
+   A PMF needs three choices, which are separate:
+
+   | Choice | Meaning | Options |
+   |---|---|---|
+   | `kind` | What the x axis measures | `height` above a layer, `radial` distance from the pore axis, `distance` from a point |
+   | `origin` | Where x is 0 | `"pore"`, atom numbers, several groups, or `{"point": [x, y, z]}` |
+   | `energy_zero` | Where the PMF is 0 | `"even"` (evenly spread ions), `"minimum"`, or a range of x |
+
+   The origin moves with the framework in every frame, so drift does not smear the PMF. All PMFs are corrected for the volume at each x, and have error bars from parts of the trajectory. With solvent, pass the COF atoms as `framework_indices`.
 
 3. Halide Interaction Analysis
 ```python

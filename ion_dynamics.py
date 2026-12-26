@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from trajectory import Trajectory, Unwrapper, select_by_number, select_sites
+from trajectory import Trajectory, Unwrapper, select_by_number, select_ions, select_sites
 from utils import minimum_image_distances, perpendicular_heights
 
 A2_PER_PS_TO_CM2_PER_S = 1e-4
@@ -91,14 +91,7 @@ class IonDynamics:
         self.start_frame = start_frame
 
         atoms = self.universe.atoms
-        if isinstance(ion, str):
-            if not hasattr(atoms, 'names'):
-                raise ValueError("The file has no atom names. Pass a topology_file, such as a psf or pdb file")
-            self.ions = atoms[np.array([name.upper() == ion.upper() for name in atoms.names])]
-            if len(self.ions) == 0:
-                raise ValueError(f"No atoms named {ion}. Names in the file: {', '.join(sorted(set(atoms.names)))}")
-        else:
-            self.ions = select_by_number(self.universe, ion)
+        self.ions = select_ions(self.universe, ion)
         self.n_indices = n_indices
         self.framework = (atoms - self.ions if framework_indices is None
                           else select_by_number(self.universe, framework_indices))

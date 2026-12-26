@@ -81,6 +81,19 @@ def select_by_number(universe, indices_1_based):
     return universe.atoms[[index - 1 for index in indices_1_based]]
 
 
+def select_ions(universe, ion):
+    """The atoms with this name (in upper or lower case), or with these atom numbers."""
+    if not isinstance(ion, str):
+        return select_by_number(universe, ion)
+    atoms = universe.atoms
+    if not hasattr(atoms, 'names'):
+        raise ValueError("The file has no atom names. Pass a topology_file, such as a psf or pdb file")
+    ions = atoms[np.array([name.upper() == ion.upper() for name in atoms.names])]
+    if len(ions) == 0:
+        raise ValueError(f"No atoms named {ion}. Names in the file: {', '.join(sorted(set(atoms.names)))}")
+    return ions
+
+
 def select_sites(universe, n_indices=None):
     """The N atoms with these atom numbers, or every atom named N."""
     if n_indices is not None:
