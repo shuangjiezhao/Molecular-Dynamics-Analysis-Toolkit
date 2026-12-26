@@ -94,6 +94,9 @@ def find_pore_center(framework_positions, cell, spacing=0.5):
     return np.dot([*fraction, 0.5], cell), -best.fun
 
 
+# The squared error may be this much larger with num_blocks blocks than with 4 times as many
+ERROR_GROWTH = 1.6
+
 class PMF:
     """Result of ReactionCoordinate.calculate_pmf(). table has the columns
     coordinate (bin center), pmf, error (both kcal/mol), density (relative to an
@@ -265,6 +268,9 @@ class ReactionCoordinate:
         The volume is measured with num_reference random points that are analyzed
         in the same way as the ions. The error combines the standard error between
         num_blocks consecutive parts of the trajectory and the error of the volume.
+        It is only right if the ions move through the bins many times within one
+        part. If they are slower, the error bars are too small, and a warning says
+        so when blocks that are 4 times shorter give a clearly smaller error.
         Bins never visited are inf.
 
         This counts positions, so it is only right for an unbiased trajectory. For
@@ -300,9 +306,23 @@ class ReactionCoordinate:
         available = np.where(reference_counts > 0, reference_counts / len(reference), np.nan)
         samples = np.histogram(all_values, edges)[0]
         warn_if_volume_uncertain(reference_counts, samples)
-        blocks = []
-        for part in np.array_split(np.array(values), num_blocks):
-            blocks.append(np.histogram(part[~np.isnan(part)], edges)[0] / max(1, np.sum(~np.isnan(part))))
+
+        def shares(number):
+            # share of the ions in each bin, for consecutive parts of the trajectory
+            return np.array([np.histogram(part[~np.isnan(part)], edges)[0] / max(1, np.sum(~np.isnan(part)))
+                             for part in np.array_split(np.array(values), number)])
+
+        blocks = shares(num_blocks)
+        # Independent blocks give the same error whatever their length. If it grows with the length, the ions
+        # still remember where they were one block earlier, and even the longest blocks give too small an error
+        if num_frames >= 8 * num_blocks:
+            long_blocks, short_blocks = (np.sum(np.var(parts, axis=0, ddof=1)) / len(parts)
+                                         for parts in (blocks, shares(4 * num_blocks)))
+            if short_blocks > 0 and long_blocks > ERROR_GROWTH * short_blocks:
+                warnings.warn(f"The error bars are too small: the squared error is {long_blocks / short_blocks:.1f} times "
+                              f"larger with {num_blocks} blocks than with {4 * num_blocks} shorter ones, and it should "
+                              "be the same. The ions move too slowly for the blocks to be independent. Use a longer "
+                              "trajectory, and do not read small differences in this PMF as real")
         with np.errstate(divide='ignore', invalid='ignore'):
             density = samples / len(all_values) / available
             error = self.kT * np.std(blocks, axis=0, ddof=1) / np.sqrt(num_blocks) / (samples / len(all_values))
