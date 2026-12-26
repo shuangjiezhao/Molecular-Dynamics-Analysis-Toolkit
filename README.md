@@ -26,6 +26,11 @@ This collection includes a variety of Python functions and classes for analyzing
      - Generates per-step interaction data and rolling trends.
      - Saves results as CSV files and visualizes interaction patterns.
     
+   - IonDynamics:
+     - Mean square displacement and diffusion coefficient, along the pore and in the plane.
+     - Residence time at the N sites and hops between them.
+     - Finds trapped ions: where, how long, and near which group.
+
 4. Data Visualization
 
    - plot_relative_displacement(): Visualizes z-displacements of atoms over time.
@@ -128,7 +133,27 @@ r, g_r, edges, coordination = analyzer.calculate_rdf()
 ```
    `run_analysis` writes `cl_interactions.csv` (interactions per step and rolling average) and `cl_per_ion.csv`. Distances use the nearest periodic image, with the cell read from the trajectory. If the trajectory has no cell, pass `cell_vectors`, or `periodic=False` for a system without periodic boundaries.
 
-4. Generate Interaction Comparison Plots
+4. Diffusion, Residence Time, Hopping and Trapped Ions
+```python
+from ion_dynamics import IonDynamics
+
+# frame_time_ps: time step x output interval
+ions = IonDynamics("trajectory.dcd", "CL", frame_time_ps=1.0, topology_file="topology.psf", n_indices=[1, 2, 3])
+
+ions.plot_msd()                                   # choose the straight part for the fit
+print(ions.calculate_diffusion(fit_start_ps=100, fit_end_ps=500))
+
+residence = ions.calculate_residence(cutoff=4.0)  # cutoff: first minimum of g(r)
+print(residence["residence_time_ps"], "+/-", residence["standard_error_ps"])
+print(ions.find_hops(cutoff=4.0))
+
+print(ions.find_trapped_ions(radius=2.0, groups={"N": [1, 2, 3], "OH": [10, 11]}))
+```
+   - All motion is measured relative to the framework. If there is solvent, pass the COF atoms as `framework_indices`.
+   - Diffusion is given along the pore (the c vector, or `axis`), in the plane perpendicular to it, and in total. Only use D if `exponent` is close to 1. Inside a narrow pore the motion in the plane is confined, so it has no D.
+   - Trapped ions are searched everywhere, not only at the N sites. `status` is `trapped` if the ion moves enough to leave but stays, and `slow` if the trajectory is too short to tell. Defaults: stays within 2 Å for a quarter of the trajectory, and at least 15 times longer than a free ion with the same small motions would. All three can be changed.
+
+5. Generate Interaction Comparison Plots
 ```python
 from interaction_plotter import compare_halide_interactions
 

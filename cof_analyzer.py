@@ -3,7 +3,7 @@ import warnings
 import numpy as np
 import matplotlib.pyplot as plt
 from distributions import proximal_distribution, radial_distribution
-from trajectory import Trajectory
+from trajectory import Trajectory, select_by_number, select_sites
 from utils import calculate_minimum_distance, minimum_image_distances
 
 BOLTZMANN = 0.0019872043  # kcal/(mol K)
@@ -32,25 +32,13 @@ class COFAnalyzer:
         self.kT = BOLTZMANN * temperature  # kcal/mol
         self.n_indices = n_indices
         if n_indices is not None:
-            num_atoms = len(self.universe.atoms)
-            for idx in n_indices:
-                if not 1 <= idx <= num_atoms:
-                    raise ValueError(f"Atom index {idx} is outside 1 to {num_atoms} (indices start at 1)")
+            select_by_number(self.universe, n_indices)  # stops now if a number is wrong
 
     def _select(self, anion_name):
         anions = self.universe.select_atoms(f"name {anion_name}")
-        if self.n_indices is not None:
-            N_atoms = self.universe.atoms[[idx - 1 for idx in self.n_indices]]
-        else:
-            N_atoms = self.universe.select_atoms("name N")
-            numbered = sorted({name for name in self.universe.atoms.names if name[:1] == 'N' and name[1:].isdigit()})
-            if len(N_atoms) > 0 and numbered:
-                warnings.warn(f"Only atoms named N are used, not {', '.join(numbered)}. "
-                              "Pass n_indices to choose the N atoms")
-        
-        if len(anions) == 0 or len(N_atoms) == 0:
-            raise ValueError(f"No atoms found for anion {anion_name} or N atoms")
-        return anions, N_atoms
+        if len(anions) == 0:
+            raise ValueError(f"No atoms found for anion {anion_name}")
+        return anions, select_sites(self.universe, self.n_indices)
 
     def _iterate(self, anion_name, start_frame):
         """Yield the anion positions, N positions and cell of each frame."""
