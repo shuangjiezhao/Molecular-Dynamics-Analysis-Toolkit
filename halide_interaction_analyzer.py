@@ -2,14 +2,14 @@ import warnings
 
 import numpy as np
 import pandas as pd
-import MDAnalysis as mda
 import matplotlib.pyplot as plt
 from MDAnalysis.lib.distances import distance_array
 from distributions import radial_distribution
-from utils import minimum_image_distances
+from trajectory import Trajectory
+from utils import minimum_image_distances, perpendicular_heights
 
 class HalideInteractionAnalyzer:
-    def __init__(self, psf_file, dcd_file, positive_n_indices, interaction_cutoff=3.0, halide_name='CL', halide_resname='LIG', cell_vectors=None):
+    def __init__(self, psf_file, dcd_file, positive_n_indices, interaction_cutoff=3.0, halide_name='CL', halide_resname='LIG', cell_vectors=None, periodic=True):
         """positive_n_indices are atom numbers starting at 1 (VMD counts from 0).
 
         An N-halide pair interacts when it is within interaction_cutoff (Å). The
@@ -18,14 +18,18 @@ class HalideInteractionAnalyzer:
 
         Distances use the nearest periodic image. The cell is read from every
         frame of the trajectory, assuming a along x and b in the xy plane. Pass
-        cell_vectors (3 x 3) if the file has no cell or uses another orientation.
+        cell_vectors if the file has no cell or uses another orientation, or
+        periodic=False for a system that really has no periodic boundaries.
+        halide_resname=None accepts any residue, for files without residues.
         """
-        self.universe = mda.Universe(psf_file, dcd_file)
+        self.trajectory = Trajectory(dcd_file, psf_file, cell_vectors)
+        self.universe = self.trajectory.universe
+        self.periodic = periodic
         self.positive_n_indices = positive_n_indices
         self.interaction_cutoff = interaction_cutoff
         self.halide_name = halide_name.upper()
         self.halide_resname = halide_resname
-        self.cell_vectors = None if cell_vectors is None else np.array(cell_vectors, dtype=float)
+        self.cell_vectors = self.trajectory.cell_vectors
         
         # Select N atoms and Halide ions
         num_atoms = len(self.universe.atoms)
@@ -40,34 +44,33 @@ class HalideInteractionAnalyzer:
 
         atoms = self.universe.atoms
         is_halide = np.array([name.upper() == self.halide_name for name in atoms.names])
-        self.halide_ions = atoms[is_halide & (atoms.resnames == self.halide_resname)]
+        if halide_resname is not None:
+            if not hasattr(atoms, 'resnames'):
+                raise ValueError("The topology has no residue names. Pass halide_resname=None to ignore them")
+            is_halide &= atoms.resnames == halide_resname
+        self.halide_ions = atoms[is_halide]
         if len(self.halide_ions) == 0:
+            resnames = sorted(set(atoms.resnames)) if hasattr(atoms, 'resnames') else ['none']
             raise ValueError(
                 f"No atoms with name {self.halide_name} and resname {self.halide_resname}. "
                 f"Names in the file: {', '.join(sorted(set(atoms.names)))}. "
-                f"Resnames: {', '.join(sorted(set(atoms.resnames)))}")
-
-    def _get_cell(self, ts):
-        if self.cell_vectors is not None:
-            return self.cell_vectors
-        if ts.dimensions is None or not np.all(ts.dimensions[:3] > 0):
-            return None
-        return ts.triclinic_dimensions
+                f"Resnames: {', '.join(resnames)}")
 
     def analyze_interactions(self, start_frame=0):
         """Return the number of N-halide pairs within the cutoff at each step, and
-        a matrix (steps x halide ions) with the number of N atoms near each ion. start_frame skips the frames before it, such as the equilibration.
+        a matrix (steps x halide ions) with the number of N atoms near each ion.
+
+        start_frame skips the frames before it, such as the equilibration.
         """
         per_step_interactions = []
         halide_interaction_matrix = []
-        missing_cell = False
+        smallest_half_height = np.inf
         
-        for ts in self.universe.trajectory[start_frame:]:
-            cell = self._get_cell(ts)
-            if cell is None:
-                missing_cell = True
+        for ts, cell in self.trajectory.frames(start_frame, need_cell=self.periodic):
+            if not self.periodic:
                 distances = distance_array(self.n_atoms.positions, self.halide_ions.positions)
             else:
+                smallest_half_height = min(smallest_half_height, perpendicular_heights(cell).min() / 2)
                 distances = minimum_image_distances(self.n_atoms.positions, self.halide_ions.positions, cell)
             
             interactions_mask = distances <= self.interaction_cutoff
@@ -77,9 +80,9 @@ class HalideInteractionAnalyzer:
             step_halide_interactions = np.sum(interactions_mask, axis=0)
             halide_interaction_matrix.append(step_halide_interactions)
         
-        if missing_cell:
-            warnings.warn("The trajectory has no unit cell, so interactions across the cell "
-                          "boundary were not counted. Pass cell_vectors to include them")
+        if self.interaction_cutoff > smallest_half_height:
+            warnings.warn(f"The cutoff is larger than half the cell ({smallest_half_height:.2f} Å), so an ion can be near "
+                          "two images of the same N atom. Each pair is still counted once")
         
         halide_interaction_matrix = np.array(halide_interaction_matrix)
         return per_step_interactions, halide_interaction_matrix
@@ -89,10 +92,7 @@ class HalideInteractionAnalyzer:
         edges, and the average number of N atoms around a halide ion up to each edge.
         """
         def frames():
-            for ts in self.universe.trajectory[start_frame:]:
-                cell = self._get_cell(ts)
-                if cell is None:
-                    raise ValueError("g(r) needs a unit cell, and the trajectory has none. Pass cell_vectors")
+            for _, cell in self.trajectory.frames(start_frame):
                 yield self.halide_ions.positions, self.n_atoms.positions, cell
 
         return radial_distribution(frames(), r_max, bins)

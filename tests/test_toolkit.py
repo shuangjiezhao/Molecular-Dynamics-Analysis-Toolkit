@@ -103,8 +103,9 @@ def test_halide_interactions_cross_the_boundary(files, positions):
 
 def test_halide_without_cell(tmp_path, positions):
     files = write_trajectory(tmp_path, positions, NAMES, with_cell=False)
-    with pytest.warns(UserWarning, match='no unit cell'):
-        without, _ = HalideInteractionAnalyzer(*files, range(1, 25), 5.0).run_analysis()
+    with pytest.raises(ValueError, match='no unit cell'):
+        HalideInteractionAnalyzer(*files, range(1, 25), 5.0).run_analysis()
+    without, _ = HalideInteractionAnalyzer(*files, range(1, 25), 5.0, periodic=False).run_analysis()
     direct = np.linalg.norm(positions[:, :24, None] - positions[:, None, 30:], axis=-1) <= 5.0
     np.testing.assert_array_equal(without, direct.sum(axis=(1, 2)))
 
