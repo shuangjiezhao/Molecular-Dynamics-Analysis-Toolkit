@@ -5,11 +5,16 @@ import pandas as pd
 import MDAnalysis as mda
 import matplotlib.pyplot as plt
 from MDAnalysis.lib.distances import distance_array
+from distributions import radial_distribution
 from utils import minimum_image_distances
 
 class HalideInteractionAnalyzer:
     def __init__(self, psf_file, dcd_file, positive_n_indices, interaction_cutoff=3.0, halide_name='CL', halide_resname='LIG', cell_vectors=None):
-        """positive_n_indices are atom numbers starting at 1.
+        """positive_n_indices are atom numbers starting at 1 (VMD counts from 0).
+
+        An N-halide pair interacts when it is within interaction_cutoff (Å). The
+        contact distance grows from F to I, so choose the cutoff for each halide,
+        for example at the first minimum of calculate_rdf().
 
         Distances use the nearest periodic image. The cell is read from every
         frame of the trajectory, assuming a along x and b in the xy plane. Pass
@@ -28,6 +33,10 @@ class HalideInteractionAnalyzer:
             if not 1 <= idx <= num_atoms:
                 raise ValueError(f"Atom index {idx} is outside 1 to {num_atoms} (indices start at 1)")
         self.n_atoms = self.universe.atoms[[idx-1 for idx in positive_n_indices]]
+        other_names = sorted({name for name in self.n_atoms.names if not name.upper().startswith('N')})
+        if other_names:
+            warnings.warn(f"positive_n_indices includes atoms named {', '.join(other_names)}. "
+                          "Check that the indices start at 1")
 
         atoms = self.universe.atoms
         is_halide = np.array([name.upper() == self.halide_name for name in atoms.names])
@@ -45,15 +54,15 @@ class HalideInteractionAnalyzer:
             return None
         return ts.triclinic_dimensions
 
-    def analyze_interactions(self):
+    def analyze_interactions(self, start_frame=0):
         """Return the number of N-halide pairs within the cutoff at each step, and
-        a matrix (steps x halide ions) with the number of N atoms near each ion.
+        a matrix (steps x halide ions) with the number of N atoms near each ion. start_frame skips the frames before it, such as the equilibration.
         """
         per_step_interactions = []
         halide_interaction_matrix = []
         missing_cell = False
         
-        for ts in self.universe.trajectory:
+        for ts in self.universe.trajectory[start_frame:]:
             cell = self._get_cell(ts)
             if cell is None:
                 missing_cell = True
@@ -75,14 +84,27 @@ class HalideInteractionAnalyzer:
         halide_interaction_matrix = np.array(halide_interaction_matrix)
         return per_step_interactions, halide_interaction_matrix
 
-    def run_analysis(self, output_prefix=None, plot=False, rolling_window=50):
+    def calculate_rdf(self, r_max=10.0, bins=100, start_frame=0):
+        """Return bin centers, g(r) between the N atoms and the halide ions, the outer bin
+        edges, and the average number of N atoms around a halide ion up to each edge.
+        """
+        def frames():
+            for ts in self.universe.trajectory[start_frame:]:
+                cell = self._get_cell(ts)
+                if cell is None:
+                    raise ValueError("g(r) needs a unit cell, and the trajectory has none. Pass cell_vectors")
+                yield self.halide_ions.positions, self.n_atoms.positions, cell
+
+        return radial_distribution(frames(), r_max, bins)
+
+    def run_analysis(self, output_prefix=None, plot=False, rolling_window=50, start_frame=0):
         """Count the interactions, and optionally save and plot them.
 
         output_prefix='cl' writes cl_interactions.csv and cl_per_ion.csv.
         """
-        per_step_interactions, halide_interaction_matrix = self.analyze_interactions()
+        per_step_interactions, halide_interaction_matrix = self.analyze_interactions(start_frame)
         if output_prefix is not None:
-            self.save_results(per_step_interactions, halide_interaction_matrix, output_prefix, rolling_window)
+            self.save_results(per_step_interactions, halide_interaction_matrix, output_prefix, rolling_window, start_frame)
         if plot:
             self.plot_interactions(per_step_interactions, rolling_window)
         return per_step_interactions, halide_interaction_matrix
@@ -92,8 +114,8 @@ class HalideInteractionAnalyzer:
         """Centered moving average. The window is shorter at both ends."""
         return pd.Series(per_step_interactions).rolling(rolling_window, center=True, min_periods=1).mean().to_numpy()
 
-    def save_results(self, per_step_interactions, halide_interaction_matrix, output_prefix, rolling_window=50):
-        steps = np.arange(len(per_step_interactions))
+    def save_results(self, per_step_interactions, halide_interaction_matrix, output_prefix, rolling_window=50, start_frame=0):
+        steps = np.arange(len(per_step_interactions)) + start_frame
         pd.DataFrame({
             'step': steps,
             'interactions': per_step_interactions,

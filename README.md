@@ -16,7 +16,7 @@ This collection includes a variety of Python functions and classes for analyzing
 
    - COFAnalyzer:
      - Analyzes anion distributions relative to specific atomic sites.
-     - Calculates potential of mean force (PMF) along z-axes and distances.
+     - Calculates potential of mean force (PMF) along z-axes and distances, and g(r).
    - HalideInteractionAnalyzer:
      - Tracks interactions between halide ions and positively charged atoms.
      - Generates per-step interaction data and rolling trends.
@@ -62,7 +62,7 @@ from analysis import extract_z_coordinates_with_pbc, subtract_first_frame, plot_
 
 xyz_file_path = "path/to/structure.xyz"
 atom_indices = [1, 2, 3]  # atom numbers, starting at 1
-c_vector_length = 10.0    # for a tilted cell: the z component of the c vector, not its length
+c_vector_length = 10.0    # the z component of the c vector, not its length; or the whole 3 x 3 cell
 
 z_coords, num_frames = extract_z_coordinates_with_pbc(xyz_file_path, atom_indices, c_vector_length)
 plot_relative_displacement(subtract_first_frame(z_coords), num_frames)
@@ -78,9 +78,20 @@ analyzer = COFAnalyzer("trajectory.dcd", cell_vectors, topology_file="topology.p
 # Distance to the nearest N atom, and position along c, for every anion and frame
 distances, z_positions = analyzer.analyze_anion_distribution("F")
 
-bin_centers, pmf = analyzer.calculate_pmf(distances)
-analyzer.plot_pmf(bin_centers, pmf)
+# PMF against the distance to the nearest N atom, and along c
+analyzer.plot_pmf(*analyzer.calculate_distance_pmf("F"))
+analyzer.plot_pmf(*analyzer.calculate_pmf(z_positions), xlabel="Position along c (fraction of cell)")
 ```
+
+   There is more space at larger distances, so a plain histogram of distances has a minimum even if nothing attracts the anions. The choices are:
+
+   | Function | Definition | Use it for |
+   |---|---|---|
+   | `calculate_distance_pmf("F")` | -kT ln of the anion density at each distance to the **nearest** N, relative to an even spread | How strongly N attracts the anions, with many N atoms nearby |
+   | `calculate_rdf_pmf("F")` | -kT ln g(r) over **all** N atoms | Comparing with published PMFs from g(r) |
+   | `calculate_pmf(distances)` | -kT ln P(distance), without volume correction | Free energy of the distance itself. Do not read its minimum as attraction |
+
+   Pass `cell_vectors=None` for a constant pressure run, `n_indices` to use only the charged N atoms, `start_frame` to skip the equilibration, and `remove_drift=True` if the framework moves along c.
    A trajectory that holds atom names, such as `.xyz`, does not need `topology_file`.
 
 3. Halide Interaction Analysis
@@ -90,7 +101,11 @@ from halide_interaction_analyzer import HalideInteractionAnalyzer
 analyzer = HalideInteractionAnalyzer("topology.psf", "trajectory.dcd", [1, 2, 3], interaction_cutoff=5.0, halide_name="CL")
 interactions, matrix = analyzer.run_analysis(output_prefix="cl", plot=True)
 ```
-   This writes `cl_interactions.csv` (interactions per step and rolling average) and `cl_per_ion.csv`. Distances use the nearest periodic image, with the cell read from the trajectory. If the trajectory has no cell, pass `cell_vectors`.
+   The contact distance grows from F to I, so one cutoff does not suit all halides. `calculate_rdf()` returns g(r); its first minimum is the usual cutoff:
+```python
+r, g_r, edges, coordination = analyzer.calculate_rdf()
+```
+   `run_analysis` writes `cl_interactions.csv` (interactions per step and rolling average) and `cl_per_ion.csv`. Distances use the nearest periodic image, with the cell read from the trajectory. If the trajectory has no cell, pass `cell_vectors`.
 
 4. Generate Interaction Comparison Plots
 ```python

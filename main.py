@@ -15,7 +15,7 @@ def main():
 
     analyzer = COFAnalyzer(dcd_file, cell_vectors, topology_file=psf_file)
     distances, z_positions = analyzer.analyze_anion_distribution("F")
-    analyzer.plot_pmf(*analyzer.calculate_pmf(distances))
+    analyzer.plot_pmf(*analyzer.calculate_distance_pmf("F"))
     analyzer.plot_pmf(*analyzer.calculate_pmf(z_positions), xlabel='Position along c (fraction of cell)')
 
     # Example usage for HalideInteractionAnalyzer
