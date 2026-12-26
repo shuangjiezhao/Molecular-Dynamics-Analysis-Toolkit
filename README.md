@@ -36,6 +36,8 @@ This collection includes a variety of Python functions and classes for analyzing
      - Hydration number of ions inside and outside a membrane, and the dehydration in percent.
    - read_abf():
      - PMF from an ABF run with Colvars, with the barriers and the parts that were not sampled enough.
+   - write_abf_windows() and join_abf_windows():
+     - Prepare ABF runs in overlapping windows, and join them into one PMF.
 
 4. Data Visualization
 
@@ -226,6 +228,23 @@ pmf.plot()
    - Use `.czar.pmf` with `.zcount`. The files `.pmf` and `.count` of an extended ABF run belong to an extra variable, not to the ion.
    - If the ion did not cross the membrane, the barrier for crossing is not known, and the output says so.
    - If the Colvars input has `harmonicWalls` inside the grid, pass the part between the walls as `valid_range`. Beyond a wall, the PMF contains the energy of the wall.
+
+   **Windows.** One long run often gets stuck in the membrane. Several runs in overlapping windows avoid this:
+```python
+from abf import join_abf_windows, write_abf_windows
+
+# Writes abf.in for each window. Heights are relative to the center of the COF atoms (1 to 1200)
+print(write_abf_windows("windows", -40, 40, ion=5000, membrane=range(1, 1201), window=10, overlap=3))
+
+# After running LAMMPS in every folder, with the ion starting inside its window
+folders = [f"windows/window_{i:02d}" for i in range(1, 12)]
+pmf = join_abf_windows([f"{folder}/abf_output.czar.pmf" for folder in folders],
+                       [f"{folder}/abf_output.zcount" for folder in folders], membrane=(-27, 27))
+print(pmf)
+print(pmf.overlaps)   # do neighboring windows agree? Differences should be well below 1 kcal/mol
+```
+   Here `membrane` is relative to its center, because the coordinate is. Compare longer and shorter runs before you trust a barrier.
+
    - Do not use the PMF functions of section 2 on a biased trajectory (ABF, metadynamics, umbrella sampling). They count positions, which is only right without a bias.
 
 7. Generate Interaction Comparison Plots

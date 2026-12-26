@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from ase.geometry import cell_to_cellpar
 
-from abf import largest_climb, read_abf, warn_if_biased
+from abf import join_abf_windows, largest_climb, read_abf, warn_if_biased, write_abf_windows
 from averages import block_average
 from hydration import (HydrationAnalyzer, count_neighbors, find_water_oxygens, membrane_limits,
                        read_hydration_file)
@@ -247,3 +247,70 @@ def test_warns_about_biased_trajectory(tmp_path, recwarn):
     (tmp_path / 'abf_output.czar.pmf').write_text('')
     with pytest.warns(UserWarning, match='biased run'):
         warn_if_biased([str(tmp_path / 'a.dcd')])
+
+
+# Windows. tests/data/windows holds LAMMPS runs with the input files of write_abf_windows
+
+def test_real_windows_return_the_known_potential():
+    files = [DATA / 'windows' / f'{i}.czar.pmf' for i in (3, 1, 2, 7, 5, 6, 4)]  # any order
+    result = join_abf_windows(files, [str(file).replace('czar.pmf', 'zcount') for file in files], membrane=(-10, 10),
+                              energy_zero=(-32, -22))
+    x = result.table['coordinate']
+    assert (x.iloc[0], x.iloc[-1]) == (-35, 35)
+    np.testing.assert_allclose(result.table['pmf'], known_potential(x + 50), atol=0.3)
+    summary = result.summary()
+    assert summary['crossing_barrier_known']
+    assert summary['barrier_to_larger'] == pytest.approx(4.48, abs=0.3)
+    assert summary['barrier_to_smaller'] == pytest.approx(3, abs=0.3)
+    assert len(result.overlaps) == 6 and result.overlaps['difference'].max() < 0.2
+
+
+def write_window(folder, start, end, potential, blips=0.0, samples=1000):
+    edges = np.arange(start, end + 0.25, 0.5)
+    slopes = np.diff(potential(edges)) / 0.5
+    slopes[[0, 1, -2, -1]] += blips
+    pmf = write_grid(folder / f'{start}.czar.pmf', np.append(0, np.cumsum(slopes) * 0.5), start, 0.5)
+    return pmf, write_grid(folder / f'{start}.zcount', np.full(len(slopes), samples), start + 0.25, 0.5)
+
+
+def test_join_windows_exactly(tmp_path):
+    def join(windows, **options):
+        return join_abf_windows(*zip(*windows), origin=None, **options)
+
+    # The slopes at the ends of the windows are wrong, as with CZAR, and the zeros of the PMFs differ
+    windows = [write_window(tmp_path, a, a + 10, known_potential, blips) for a, blips in ((30, 0), (36, 5), (42, 0))]
+    result = join(windows)
+    x = result.table['coordinate']
+    np.testing.assert_allclose(result.table['pmf'], known_potential(x) - known_potential(x).min(), atol=1e-9)
+    assert result.overlaps['difference'].max() < 1e-9
+
+    wrong = write_window(tmp_path, 42, 52, lambda z: known_potential(z) + 2 * z)
+    with pytest.warns(UserWarning, match='At least one of them is not converged'):
+        join([*windows[:2], wrong])
+    far = write_window(tmp_path, 60, 70, known_potential)
+    with pytest.warns(UserWarning) as warned:
+        assert join([*windows[:2], far]).main_region()['coordinate'].max() == 46
+    assert any('no well sampled overlap' in str(w.message) for w in warned)
+    assert any('2 separate regions' in str(w.message) for w in warned)
+    with pytest.raises(ValueError, match='do not match'):
+        join([windows[0], write_window(tmp_path, 36.2, 46.2, known_potential)])
+    with pytest.raises(ValueError, match='at least two windows'):
+        join(windows[:1])
+
+
+def test_write_windows(tmp_path):
+    table = write_abf_windows(tmp_path / 'a', -40, 40, ion=500, membrane=range(1, 101))
+    assert table['low'].iloc[0] == -40 and table['high'].iloc[-1] == 40
+    assert np.all(table['high'].to_numpy()[:-1] - table['low'].to_numpy()[1:] >= 3)
+    text = (Path(table['folder'][1]) / 'abf.in').read_text()
+    assert text.count('{') == text.count('}')
+    group = text.split('atomNumbers {')[1].split('}')[0]
+    assert [int(number) for number in group.split()] == list(range(1, 101))
+    assert f"lowerBoundary {table['low'][1]:g}\n" in text and f"upperWalls {table['high'][1]:g}\n" in text
+    with pytest.raises(FileExistsError):
+        write_abf_windows(tmp_path / 'a', -40, 40, 500, range(1, 101))
+    assert len(write_abf_windows(tmp_path / 'b', 0, 10, 500, [1])) == 1
+    with pytest.raises(ValueError, match='overlap must be'):
+        write_abf_windows(tmp_path / 'c', -40, 40, 500, [1], overlap=1)
+    with pytest.raises(ValueError, match='different atom numbers'):
+        write_abf_windows(tmp_path / 'c', -40, 40, 5, range(1, 10))
