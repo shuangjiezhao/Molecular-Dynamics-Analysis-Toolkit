@@ -5,21 +5,10 @@ trajectory frame, for example the halide positions, the N positions and the cell
 Both functions return values that are 1 where the points are as dense as if they
 were spread evenly over the cell. -kT ln of either one is a PMF.
 """
-import itertools
-
 import numpy as np
 from scipy.spatial import cKDTree
 
-from utils import apply_periodic_boundaries
-
-
-def _periodic_images(sites, cell_vectors, cutoff):
-    """All images of the sites that can be within the cutoff of a point in the cell."""
-    volume = abs(np.linalg.det(cell_vectors))
-    heights = [volume / np.linalg.norm(np.cross(cell_vectors[i - 2], cell_vectors[i - 1])) for i in range(3)]
-    ranges = [range(-n, n + 1) for n in (int(np.ceil(cutoff / height)) for height in heights)]
-    shifts = np.array(list(itertools.product(*ranges))) @ cell_vectors
-    return (apply_periodic_boundaries(sites, cell_vectors)[None, :, :] + shifts[:, None, :]).reshape(-1, 3)
+from utils import apply_periodic_boundaries, periodic_images
 
 
 def nearest_site_distances(points, sites, cell_vectors):
@@ -31,7 +20,7 @@ def nearest_site_distances(points, sites, cell_vectors):
     distances = np.full(len(points), np.inf)
     missing = np.arange(len(points))
     while len(missing):
-        tree = cKDTree(_periodic_images(sites, cell_vectors, cutoff))
+        tree = cKDTree(periodic_images(sites, cell_vectors, cutoff))
         distances[missing] = tree.query(points[missing], distance_upper_bound=cutoff)[0]
         missing = np.flatnonzero(np.isinf(distances))
         cutoff *= 2
@@ -53,7 +42,7 @@ def radial_distribution(frames, r_max=10.0, bins=100):
     for points, sites, cell_vectors in frames:
         cell_vectors = np.asarray(cell_vectors, dtype=float)
         tree = cKDTree(apply_periodic_boundaries(points, cell_vectors))
-        images = cKDTree(_periodic_images(sites, cell_vectors, r_max))
+        images = cKDTree(periodic_images(sites, cell_vectors, r_max))
         counts += np.diff(tree.count_neighbors(images, edges))
         expected += len(points) * len(sites) / abs(np.linalg.det(cell_vectors)) * shell_volumes
         num_points += len(points)

@@ -7,8 +7,12 @@ This collection includes a variety of Python functions and classes for analyzing
    - load_xyz_with_numpy(): Reads .xyz files into a structured format.
    - read_geometry_with_ase(): Parses geometry and lattice data using ASE.
  
+   - check_trajectory(): Reads every frame, reports atoms, frames, cell size and largest move, and stops at the first error.
+
 2. Periodic Boundary Corrections
 
+   - unwrap_trajectory(): Writes a copy of a trajectory without jumps at the cell boundary.
+   - unwrap_positions(): Does the same for an array, in all three directions and for any cell.
    - correct_pbc(): Adjusts z-coordinates to correct for periodic boundary conditions (PBC).
    - extract_z_coordinates_with_pbc(): Extracts z-coordinates of atoms with PBC corrections.
 
@@ -56,13 +60,30 @@ This collection includes a variety of Python functions and classes for analyzing
    ```
 
 ## Usage
+0. Check and unwrap a trajectory first
+```python
+from trajectory import check_trajectory, unwrap_trajectory
+
+check_trajectory("trajectory.dcd", "topology.psf")
+unwrap_trajectory("trajectory.dcd", "unwrapped.dcd", "topology.psf")
+```
+   `check_trajectory` prints the cell in every direction (mean, smallest and largest), the volume, and the largest move between two frames. All analyses use the same reader. It stops with an error if
+
+   - a frame has no cell, an impossible cell, or a cell that is not in Å
+   - positions are missing or not numbers
+   - the number or the order of the atoms changes (`.xyz`), or does not match the topology
+
+   It warns if the last frame is cut off, frames are repeated after a restart, bonds in the topology are far too long (wrong cell or atom order), or atoms move too far between frames to be followed.
+
+   The cell is read from the trajectory, or from the `Lattice` entry of an extended `.xyz` file. A `.dcd` box holds only lengths and angles, so a must lie along x and b in the xy plane. Otherwise pass `cell_vectors`, as a 3 x 3 matrix or `[a, b, c, alpha, beta, gamma]`. For diffusion in a cell that changes size, unwrap with `method="displacement"`.
+
 1. Analyze Z-Displacement with Periodic Boundaries
 ```python
 from analysis import extract_z_coordinates_with_pbc, subtract_first_frame, plot_relative_displacement
 
 xyz_file_path = "path/to/structure.xyz"
 atom_indices = [1, 2, 3]  # atom numbers, starting at 1
-c_vector_length = 10.0    # the z component of the c vector, not its length; or the whole 3 x 3 cell
+c_vector_length = 10.0    # the z component of the c vector, not its length; or the whole 3 x 3 cell; or leave it out for extended xyz files
 
 z_coords, num_frames = extract_z_coordinates_with_pbc(xyz_file_path, atom_indices, c_vector_length)
 plot_relative_displacement(subtract_first_frame(z_coords), num_frames)
@@ -105,7 +126,7 @@ interactions, matrix = analyzer.run_analysis(output_prefix="cl", plot=True)
 ```python
 r, g_r, edges, coordination = analyzer.calculate_rdf()
 ```
-   `run_analysis` writes `cl_interactions.csv` (interactions per step and rolling average) and `cl_per_ion.csv`. Distances use the nearest periodic image, with the cell read from the trajectory. If the trajectory has no cell, pass `cell_vectors`.
+   `run_analysis` writes `cl_interactions.csv` (interactions per step and rolling average) and `cl_per_ion.csv`. Distances use the nearest periodic image, with the cell read from the trajectory. If the trajectory has no cell, pass `cell_vectors`, or `periodic=False` for a system without periodic boundaries.
 
 4. Generate Interaction Comparison Plots
 ```python

@@ -1,3 +1,5 @@
+import itertools
+import re
 import warnings
 
 import numpy as np
@@ -23,53 +25,100 @@ def correct_pbc(z_coords, c_vector_length):
     return corrected_z_coords
 
 
+def _iterate_xyz(xyz_file_path):
+    """Yield (comment, atom rows) for every frame of an xyz file, and check them.
+
+    An incomplete last frame, as left by a run that was stopped, is skipped with a warning.
+    """
+    symbols = None
+    num_frames = 0
+    with open(xyz_file_path, 'r') as file:
+        for line in file:
+            if not line.strip():
+                continue
+            frame = f"{xyz_file_path}, frame {num_frames + 1}"
+            try:
+                num_atoms = int(line)
+            except ValueError:
+                raise ValueError(f"{frame}: expected the number of atoms, found '{line.strip()[:60]}'") from None
+            comment = file.readline()
+            rows = [row.split() for row in itertools.islice(file, num_atoms)]
+            if len(rows) < num_atoms or any(len(row) < 4 for row in rows):
+                if not any(rest.strip() for rest in file):
+                    warnings.warn(f"{xyz_file_path}: the last frame is incomplete and was skipped")
+                    break
+                raise ValueError(f"{frame}: an atom line has no x, y, z")
+
+            frame_symbols = [row[0] for row in rows]
+            if symbols is None:
+                symbols = frame_symbols
+            elif len(symbols) != num_atoms:
+                raise ValueError(f"{frame} has {num_atoms} atoms, but the first frame has {len(symbols)}")
+            elif symbols != frame_symbols:
+                raise ValueError(f"{frame}: the order of the atoms is not the same as in the first frame")
+            try:
+                finite = np.all(np.isfinite(np.array([row[1:4] for row in rows], dtype=float)))
+            except ValueError:
+                finite = False
+            if not finite:
+                raise ValueError(f"{frame}: some positions are not numbers")
+            num_frames += 1
+            yield comment, rows
+    if num_frames == 0:
+        raise ValueError(f"{xyz_file_path}: no complete frame found")
+
+
+def _xyz_cell(comment):
+    """The cell from a Lattice="..." entry (extended xyz), or None."""
+    match = re.search(r'Lattice\s*=\s*["{\[]([^"}\]]*)["}\]]', comment, re.IGNORECASE)
+    if match is None:
+        return None
+    values = match.group(1).replace(',', ' ').split()
+    if len(values) != 9:
+        raise ValueError(f"The Lattice entry needs 9 numbers: {match.group(0)}")
+    return np.array(values, dtype=float).reshape(3, 3)
+
+
+def _join_cells(cells, xyz_file_path):
+    missing = sum(cell is None for cell in cells)
+    if missing == len(cells):
+        return None
+    if missing:
+        raise ValueError(f"{xyz_file_path}: {missing} of {len(cells)} frames have no Lattice entry")
+    return np.array(cells)
+
+
+def read_xyz_info(xyz_file_path):
+    """Check an xyz file and return num_atoms, num_frames and cells (frames x 3 x 3, or None)."""
+    cells = []
+    for comment, rows in _iterate_xyz(xyz_file_path):
+        cells.append(_xyz_cell(comment))
+        num_atoms = len(rows)
+    return {'num_atoms': num_atoms, 'num_frames': len(cells), 'cells': _join_cells(cells, xyz_file_path)}
+
+
+def load_xyz_with_cells(xyz_file_path):
+    """Same as load_xyz_with_numpy, and also returns the cells (frames x 3 x 3, or None)."""
+    data = []
+    cells = []
+    for comment, rows in _iterate_xyz(xyz_file_path):
+        data.extend(rows)
+        cells.append(_xyz_cell(comment))
+        num_atoms = len(rows)
+
+    num_columns = min(len(row) for row in data)
+    data = np.array([row[:num_columns] for row in data], dtype=object)
+    return data, num_atoms, len(cells), _join_cells(cells, xyz_file_path)
+
+
 def load_xyz_with_numpy(xyz_file_path):
     """Read an xyz trajectory.
 
     Returns the atom lines of all frames as one object array (one row per atom
     and frame, columns: element, x, y, z, ...), the number of atoms per frame
-    and the number of frames. An incomplete last frame, as left by a run that
-    was stopped, is dropped with a warning.
+    and the number of frames. Stops if the atoms change between frames.
     """
-    with open(xyz_file_path, 'r') as file:
-        lines = file.read().splitlines()
-    while lines and not lines[-1].strip():
-        lines.pop()
-
-    data = []
-    num_atoms = None
-    num_frames = 0
-    index = 0
-    while index < len(lines):
-        if not lines[index].strip():
-            index += 1
-            continue
-
-        frame_atoms = int(lines[index].strip())
-        if num_atoms is None:
-            num_atoms = frame_atoms
-        elif frame_atoms != num_atoms:
-            raise ValueError(
-                f"{xyz_file_path}: frame {num_frames + 1} has {frame_atoms} atoms, "
-                f"but the frames before it have {num_atoms}")
-
-        rows = [line.split() for line in lines[index + 2:index + 2 + num_atoms]]
-        index += 2 + num_atoms
-        if index >= len(lines) and (len(rows) < num_atoms or len(rows[-1]) < 4):
-            warnings.warn(f"{xyz_file_path}: the last frame is incomplete and was skipped")
-            break
-        if any(len(row) < 4 for row in rows):
-            raise ValueError(
-                f"{xyz_file_path}: frame {num_frames + 1} has an atom line without x, y, z")
-        data.extend(rows)
-        num_frames += 1
-
-    if num_frames == 0:
-        raise ValueError(f"{xyz_file_path}: no complete frame found")
-
-    num_columns = min(len(row) for row in data)
-    data = np.array([row[:num_columns] for row in data], dtype=object)
-    return data, num_atoms, num_frames
+    return load_xyz_with_cells(xyz_file_path)[:3]
 
 
 def read_geometry_with_ase(geometry_file):
@@ -88,7 +137,27 @@ def apply_periodic_boundaries(coordinates, cell_vectors):
     inv_cell = np.linalg.inv(cell_vectors)
     frac_coords = np.dot(coordinates, inv_cell)
     frac_coords = frac_coords - np.floor(frac_coords)
+    frac_coords[frac_coords >= 1] = 0  # a tiny negative value rounds up to 1
     return np.dot(frac_coords, cell_vectors)
+
+
+def perpendicular_heights(cell_vectors):
+    """Distance between opposite faces of the cell, along each of a, b and c."""
+    return 1 / np.linalg.norm(np.linalg.inv(cell_vectors), axis=0)
+
+
+def periodic_images(sites, cell_vectors, cutoff):
+    """All periodic images of the sites that can be within the cutoff of a point in the cell."""
+    margins = cutoff / perpendicular_heights(cell_vectors)
+    ranges = [np.arange(-n, n + 1) for n in np.ceil(margins).astype(int)]
+    fractions = np.dot(apply_periodic_boundaries(sites, cell_vectors), np.linalg.inv(cell_vectors))
+    for axis, (margin, shifts) in enumerate(zip(margins, ranges)):
+        fractions = np.repeat(fractions[None], len(shifts), axis=0)
+        fractions[:, :, axis] += shifts[:, None]
+        fractions = fractions.reshape(-1, 3)
+        inside = (fractions[:, axis] > -margin - 1e-6) & (fractions[:, axis] < 1 + margin + 1e-6)
+        fractions = fractions[inside]
+    return np.dot(fractions, cell_vectors)
 
 
 def minimum_image_distances(points1, points2, cell_vectors):

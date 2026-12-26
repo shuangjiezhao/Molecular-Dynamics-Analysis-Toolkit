@@ -1,11 +1,10 @@
 import warnings
 
 import numpy as np
-import MDAnalysis as mda
 import matplotlib.pyplot as plt
-from ase.geometry import cell_to_cellpar
 from distributions import proximal_distribution, radial_distribution
-from utils import apply_periodic_boundaries, calculate_minimum_distance, minimum_image_distances
+from trajectory import Trajectory
+from utils import calculate_minimum_distance, minimum_image_distances
 
 BOLTZMANN = 0.0019872043  # kcal/(mol K)
 
@@ -14,21 +13,21 @@ class COFAnalyzer:
         """trajectory_file alone is enough if it holds atom names (xyz, pdb, ...).
         A dcd file does not, so it also needs a topology_file (psf, pdb, ...).
 
-        cell_vectors is one fixed cell for all frames. Pass None to read the cell
+        cell_vectors is one fixed cell for all frames, as a 3 x 3 matrix or as
+        [a, b, c, alpha, beta, gamma]. Pass None to read the cell
         from every frame, which is needed if the cell changes (constant pressure).
-        This assumes a along x and b in the xy plane.
+        This assumes a along x and b in the xy plane, unless the file is an
+        extended xyz file with a Lattice entry.
 
         n_indices are the atom numbers (starting at 1) of the N atoms to use, for
         example only the charged ones. The default is every atom named N.
         """
-        if topology_file is None:
-            self.universe = mda.Universe(trajectory_file)
-        else:
-            self.universe = mda.Universe(topology_file, trajectory_file)
+        self.trajectory = Trajectory(trajectory_file, topology_file, cell_vectors)
+        self.universe = self.trajectory.universe
         if not hasattr(self.universe.atoms, 'names'):
             raise ValueError(f"{trajectory_file} has no atom names. "
                              "Pass a topology_file, such as a psf or pdb file")
-        self.cell_vectors = None if cell_vectors is None else np.array(cell_vectors, dtype=float)
+        self.cell_vectors = self.trajectory.cell_vectors
         self.temperature = temperature
         self.kT = BOLTZMANN * temperature  # kcal/mol
         self.n_indices = n_indices
@@ -56,22 +55,8 @@ class COFAnalyzer:
     def _iterate(self, anion_name, start_frame):
         """Yield the anion positions, N positions and cell of each frame."""
         anions, N_atoms = self._select(anion_name)
-        largest_change = 0.0
-        for ts in self.universe.trajectory[start_frame:]:
-            has_cell = ts.dimensions is not None and np.all(ts.dimensions[:3] > 0)
-            if self.cell_vectors is not None:
-                cell = self.cell_vectors
-                if has_cell:
-                    lengths = cell_to_cellpar(cell)[:3]
-                    largest_change = max(largest_change, np.max(np.abs(ts.dimensions[:3] / lengths - 1)))
-            elif has_cell:
-                cell = ts.triclinic_dimensions.astype(float)
-            else:
-                raise ValueError("The trajectory has no unit cell. Pass cell_vectors")
+        for ts, cell in self.trajectory.frames(start_frame):
             yield anions.positions.astype(float), N_atoms.positions.astype(float), cell
-        if largest_change > 0.01:
-            warnings.warn(f"The cell in the trajectory differs from cell_vectors by up to {largest_change:.1%}. "
-                          "Pass cell_vectors=None to use the cell of each frame")
 
     def analyze_anion_distribution(self, anion_name, start_frame=0, remove_drift=False):
         """Return, for every anion in every frame, the distance to the nearest N atom (Å)
@@ -105,15 +90,15 @@ class COFAnalyzer:
             z_fraction = np.dot(anions, inv_cell)[:, 2]
             z_positions.append((z_fraction - drift if remove_drift else z_fraction) % 1.0)
         
-        if not distances:
-            raise ValueError("No frames to analyze")
         if largest_drift > 0.5 and not remove_drift:
             warnings.warn(f"The N atoms move together by up to {largest_drift:.1f} Å along c, which smears the "
                           "positions along c. Pass remove_drift=True to measure relative to them")
         return np.concatenate(distances), np.concatenate(z_positions)
 
     def calculate_minimum_distance(self, point1, point2):
-        cell = self.universe.trajectory.ts.triclinic_dimensions if self.cell_vectors is None else self.cell_vectors
+        cell = self.cell_vectors
+        if cell is None:
+            cell = self.trajectory.file_cell(self.universe.trajectory.ts)
         return calculate_minimum_distance(point1, point2, cell)
 
     def calculate_pmf(self, data, bins=50):
