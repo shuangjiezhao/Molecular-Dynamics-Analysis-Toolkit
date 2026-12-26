@@ -1,3 +1,4 @@
+import numpy as np
 from cof_analyzer import COFAnalyzer
 from halide_interaction_analyzer import HalideInteractionAnalyzer
 
@@ -9,13 +10,15 @@ def main():
         [0.36934865, -0.99820589, 10.97249938]
     ])
     
-    analyzer = COFAnalyzer("trajectory.dcd", cell_vectors)
-    distances, pmf = analyzer.analyze_anion_distribution("F")
-    analyzer.plot_pmf(distances, pmf)
-
-    # Example usage for HalideInteractionAnalyzer
     psf_file = 'path/to/topology.psf'
     dcd_file = 'path/to/trajectory.dcd'
+
+    analyzer = COFAnalyzer(dcd_file, cell_vectors, topology_file=psf_file)
+    distances, z_positions = analyzer.analyze_anion_distribution("F")
+    analyzer.plot_pmf(*analyzer.calculate_pmf(distances))
+    analyzer.plot_pmf(*analyzer.calculate_pmf(z_positions), xlabel='Position along c (fraction of cell)')
+
+    # Example usage for HalideInteractionAnalyzer
     positive_n_indices = [1, 2, 3]
     
     halide_analyzer = HalideInteractionAnalyzer(psf_file, dcd_file, positive_n_indices)

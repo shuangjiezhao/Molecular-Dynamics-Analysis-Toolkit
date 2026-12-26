@@ -32,7 +32,7 @@ This collection includes a variety of Python functions and classes for analyzing
 5. Utility Functions
 
    - sphere_volume() and calculate_overlap(): Calculate sphere volumes and overlaps in molecular geometries.
-   - calculate_minimum_distance(): Computes minimum distances between atoms considering periodicity.
+   - minimum_image_distances() and calculate_minimum_distance(): Compute minimum distances between atoms considering periodicity.
 
 ## Features
 
@@ -47,7 +47,7 @@ This collection includes a variety of Python functions and classes for analyzing
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/username/md-analysis-toolkit.git
+   git clone https://github.com/shuangjiezhao/Molecular-Dynamics-Analysis-Toolkit.git
    ```
 
 2. Install required dependencies:
@@ -58,32 +58,39 @@ This collection includes a variety of Python functions and classes for analyzing
 ## Usage
 1. Analyze Z-Displacement with Periodic Boundaries
 ```python
-from analysis import extract_z_coordinates_with_pbc, plot_relative_displacement
+from analysis import extract_z_coordinates_with_pbc, subtract_first_frame, plot_relative_displacement
 
 xyz_file_path = "path/to/structure.xyz"
-atom_indices = [1, 2, 3]
-c_vector_length = 10.0
+atom_indices = [1, 2, 3]  # atom numbers, starting at 1
+c_vector_length = 10.0    # for a tilted cell: the z component of the c vector, not its length
 
 z_coords, num_frames = extract_z_coordinates_with_pbc(xyz_file_path, atom_indices, c_vector_length)
-plot_relative_displacement(z_coords, num_frames)
+plot_relative_displacement(subtract_first_frame(z_coords), num_frames)
 ```
 
 2. Anion Distribution Analysis
 ```python
 from cof_analyzer import COFAnalyzer
 
-analyzer = COFAnalyzer("trajectory.dcd", [[10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [0.0, 0.0, 10.0]])
-distances, pmf = analyzer.analyze_anion_distribution("F")
-analyzer.plot_pmf(distances, pmf)
+cell_vectors = [[10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [0.0, 0.0, 10.0]]
+analyzer = COFAnalyzer("trajectory.dcd", cell_vectors, topology_file="topology.psf", temperature=300)
+
+# Distance to the nearest N atom, and position along c, for every anion and frame
+distances, z_positions = analyzer.analyze_anion_distribution("F")
+
+bin_centers, pmf = analyzer.calculate_pmf(distances)
+analyzer.plot_pmf(bin_centers, pmf)
 ```
+   A trajectory that holds atom names, such as `.xyz`, does not need `topology_file`.
 
 3. Halide Interaction Analysis
 ```python
 from halide_interaction_analyzer import HalideInteractionAnalyzer
 
-analyzer = HalideInteractionAnalyzer("topology.psf", "trajectory.dcd", [1, 2, 3], cutoff=5.0)
-interactions, matrix = analyzer.run_analysis()
+analyzer = HalideInteractionAnalyzer("topology.psf", "trajectory.dcd", [1, 2, 3], interaction_cutoff=5.0, halide_name="CL")
+interactions, matrix = analyzer.run_analysis(output_prefix="cl", plot=True)
 ```
+   This writes `cl_interactions.csv` (interactions per step and rolling average) and `cl_per_ion.csv`. Distances use the nearest periodic image, with the cell read from the trajectory. If the trajectory has no cell, pass `cell_vectors`.
 
 4. Generate Interaction Comparison Plots
 ```python
@@ -95,6 +102,12 @@ interaction_files = {
     "I": "i_interactions.csv"
 }
 compare_halide_interactions(interaction_files)
+```
+
+## Tests
+```bash
+pip install pytest
+python -m pytest tests
 ```
 
 ## Dependencies
