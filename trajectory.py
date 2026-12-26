@@ -72,6 +72,43 @@ def _check_dcd_size(path):
         warnings.warn(f"{path}: the header announces {control[0]} frames, but the file has {num_frames}")
 
 
+def select_by_number(universe, indices_1_based):
+    """The atoms with these atom numbers (starting at 1)."""
+    num_atoms = len(universe.atoms)
+    for index in indices_1_based:
+        if not 1 <= index <= num_atoms:
+            raise ValueError(f"Atom index {index} is outside 1 to {num_atoms} (indices start at 1)")
+    return universe.atoms[[index - 1 for index in indices_1_based]]
+
+
+def select_ions(universe, ion):
+    """The atoms with this name (in upper or lower case), or with these atom numbers."""
+    if not isinstance(ion, str):
+        return select_by_number(universe, ion)
+    atoms = universe.atoms
+    if not hasattr(atoms, 'names'):
+        raise ValueError("The file has no atom names. Pass a topology_file, such as a psf or pdb file")
+    ions = atoms[np.array([name.upper() == ion.upper() for name in atoms.names])]
+    if len(ions) == 0:
+        raise ValueError(f"No atoms named {ion}. Names in the file: {', '.join(sorted(set(atoms.names)))}")
+    return ions
+
+
+def select_sites(universe, n_indices=None):
+    """The N atoms with these atom numbers, or every atom named N."""
+    if n_indices is not None:
+        return select_by_number(universe, n_indices)
+    sites = universe.select_atoms("name N")
+    numbered = sorted({name for name in universe.atoms.names if name[:1] == 'N' and name[1:].isdigit()})
+    if len(sites) == 0:
+        raise ValueError(f"No atoms named N. Pass n_indices. Names in the file: "
+                         f"{', '.join(sorted(set(universe.atoms.names)))}")
+    if numbered:
+        warnings.warn(f"Only atoms named N are used, not {', '.join(numbered)}. "
+                      "Pass n_indices to choose the N atoms")
+    return sites
+
+
 class Trajectory:
     """A trajectory with a checked cell and checked positions in every frame.
 
