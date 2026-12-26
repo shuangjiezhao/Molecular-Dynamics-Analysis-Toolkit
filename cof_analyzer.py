@@ -104,15 +104,16 @@ class COFAnalyzer:
             pmf = -self.kT * np.log(hist / np.max(hist))
         return bin_centers, pmf
 
-    def calculate_distance_pmf(self, anion_name, bins=50, start_frame=0):
+    def calculate_distance_pmf(self, anion_name, bins=50, start_frame=0, num_reference=500_000):
         """Return bin centers and the PMF (kcal/mol) against the distance to the nearest N atom,
         corrected for the volume at each distance.
 
         Zero means as dense as anions spread evenly over the cell, and negative
-        means more dense. Bins never visited are inf.
+        means more dense. Bins never visited are inf. The volume is measured with
+        num_reference random points. Use more in a large cell with few N atoms.
         """
         warn_if_biased(self.trajectory.files)
-        bin_centers, density = proximal_distribution(self._iterate(anion_name, start_frame), bins)
+        bin_centers, density = proximal_distribution(self._iterate(anion_name, start_frame), bins, num_reference)
         return bin_centers, self._to_pmf(density)
 
     def calculate_rdf(self, anion_name, r_max=10.0, bins=100, start_frame=0):

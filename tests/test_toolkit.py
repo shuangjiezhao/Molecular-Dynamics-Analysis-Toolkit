@@ -226,6 +226,14 @@ def test_distance_pmf_returns_the_potential_put_in():
     np.testing.assert_allclose(pmf - pmf[-5:].mean(), well(r), atol=0.12)
 
 
+def test_uncertain_volume_is_not_hidden():
+    cell = np.eye(3) * 200.0  # so large that few random points are near the only site
+    frames = [(np.array([[100.0, 100, 102.05]]), np.array([[100.0, 100, 100]]), cell)]
+    with pytest.warns(UserWarning, match='num_reference'):
+        _, density = proximal_distribution(frames, bins=np.arange(2.0, 2.3, 0.1), num_reference=1000)
+    assert np.isnan(density[0])  # not infinitely dense
+
+
 def test_rdf_matches_mdanalysis(tmp_path):
     random = np.random.default_rng(7)
     box = np.array([20.0, 22.0, 24.0])

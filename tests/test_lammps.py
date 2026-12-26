@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 from ion_dynamics import IonDynamics
+from lammps_dump import names_from_masses
 from trajectory import Trajectory, select_ions, unwrap_positions
 
 BOXES = {'orthogonal': np.diag([20.0, 18.0, 15.0]), 'tilted': np.array([[20.0, 0, 0], [4, 18, 0], [-3, -2, 15]])}
@@ -79,6 +80,10 @@ def test_names_and_types(tmp_path):
     elements = write_dump(tmp_path / 'b.dump', path_in_cell(), BOXES['tilted'], columns='id element')
     assert len(select_ions(Trajectory(elements).universe, 'CL')) == 3
     assert IonDynamics(dump, 'CL', 2.0, data).calculate_msd()[1]['total'].shape == (200, 3)
+
+
+def test_rounded_mass_of_hydrogen():
+    assert names_from_masses([1.0, 1.008, 16.0, 500.0]) == ['H', 'H', 'O', 'X']
 
 
 def test_several_dump_files(tmp_path):

@@ -107,7 +107,7 @@ class IonDynamics:
         if self._positions is not None:
             return self._positions
         ion_unwrapper, framework_unwrapper = Unwrapper('displacement'), Unwrapper('displacement')
-        positions = []
+        positions, cells = [], []
         c_vector = np.zeros(3)
         first = previous = None
         repeated = 0
@@ -117,6 +117,7 @@ class IonDynamics:
                 first = framework
             drift = (framework - first).mean(axis=0)
             positions.append(ion_unwrapper(self.ions.positions, cell) - drift)
+            cells.append(cell)
             c_vector += cell[2]
             repeated += previous is not None and np.array_equal(previous, ts.positions)
             previous = ts.positions.copy()
@@ -131,6 +132,7 @@ class IonDynamics:
         axis /= np.linalg.norm(axis)
         across = np.linalg.svd(axis[None])[2][1:]  # two directions perpendicular to the pore
         self._directions = np.vstack([axis, across])
+        self._cells = cells
         self._positions = np.array(positions)
         return self._positions
 
@@ -210,7 +212,9 @@ class IonDynamics:
         An ion that comes back within tolerance_ps counts as if it never left,
         because a short vibration across the cutoff is not a departure. 2 ps is
         the usual choice of Impey, Madden and McDonald. Use the first minimum of
-        g(r) as the cutoff.
+        g(r) as the cutoff. Stays that begin and end between two saved frames are
+        not seen, so the residence time is too long by about half the time between
+        frames. Save frames much more often than the residence time.
 
         Returns a dictionary: residence_time_ps (total bound time / number of
         departures, which also is right when stays are cut off by the end of the
@@ -380,8 +384,7 @@ class IonDynamics:
 
         for frame in sorted(wanted):
             ts = self.universe.trajectory[self.start_frame + frame]
-            cell = self.trajectory.cell_vectors
-            cell = self.trajectory.file_cell(ts) if cell is None else cell
+            cell = self._cells[frame]
             for row in wanted[frame]:
                 if row['_count'] == 0:
                     fraction = np.dot(row.pop('_center'), np.linalg.inv(cell)) % 1

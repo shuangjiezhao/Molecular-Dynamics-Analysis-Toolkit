@@ -136,6 +136,7 @@ def is_lammps_data(path):
 def names_from_masses(masses):
     """Element symbols for masses in g/mol, or X where no element is within 0.1."""
     known = np.nan_to_num(atomic_masses, nan=-1)
+    known[0] = -1  # the placeholder X has mass 1.0, which is a common rounded mass of H
     nearest = np.abs(np.asarray(masses, dtype=float)[:, None] - known[None]).argmin(axis=1)
     return [chemical_symbols[number] if abs(known[number] - mass) < 0.1 else 'X'
             for number, mass in zip(nearest, masses)]

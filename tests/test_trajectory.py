@@ -236,6 +236,28 @@ def test_unwrap_in_changing_cell():
     np.testing.assert_allclose(np.diff(unwrapped, axis=0), steps, atol=1e-9)
 
 
+def test_unwrap_when_the_cell_flips(tmp_path):
+    """LAMMPS replaces b by b - a when the cell is tilted too far. The atoms do not notice."""
+    frames = np.arange(400)
+    tilts = 23 + 5 * np.sin(frames / 30)
+    true_cells = np.array([[[45.0, 0, 0], [tilt, 38, 0], [1, 2, 11]] for tilt in tilts])
+    flipped = true_cells.copy()
+    flipped[tilts > 25, 1, 0] -= 45
+    assert np.sum(np.abs(np.diff(flipped[:, 1, 0])) > 40) == 5
+    fractions = np.random.default_rng(3).random((5, 3)) + 0.004 * frames[:, None, None]
+    true = np.einsum('fai,fij->faj', fractions, true_cells)
+    wrapped = np.array([apply_periodic_boundaries(positions, cell) for positions, cell in zip(true, flipped)])
+    unwrapped = unwrap_positions(wrapped, flipped)
+    np.testing.assert_allclose(unwrapped - unwrapped[0], true - true[0], atol=1e-9)
+
+    path = tmp_path / 'a.xyz'
+    path.write_text(''.join(
+        f'5\nLattice="{" ".join(str(value) for value in cell.ravel())}"\n'
+        + ''.join('C %.8f %.8f %.8f\n' % tuple(row) for row in positions) for positions, cell in zip(wrapped, flipped)))
+    cells = np.array([cell for _, cell in Trajectory(str(path)).frames()])
+    np.testing.assert_allclose(cells, true_cells, atol=1e-9)
+
+
 def test_unwrap_trajectory_matches_mdanalysis(tmp_path):
     true = random_walk()
     cells = CELL * np.linspace(1, 1.05, len(true))[:, None, None]

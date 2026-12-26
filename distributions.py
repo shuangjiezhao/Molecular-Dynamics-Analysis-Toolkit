@@ -5,6 +5,8 @@ trajectory frame, for example the halide positions, the N positions and the cell
 Both functions return values that are 1 where the points are as dense as if they
 were spread evenly over the cell. -kT ln of either one is a PMF.
 """
+import warnings
+
 import numpy as np
 from scipy.spatial import cKDTree
 
@@ -51,12 +53,21 @@ def radial_distribution(frames, r_max=10.0, bins=100):
     return (edges[:-1] + edges[1:]) / 2, counts / expected, edges[1:], np.cumsum(counts) / num_points
 
 
+def warn_if_volume_uncertain(reference_counts, samples):
+    """Warn if a visited bin has so few random points that its volume shifts the PMF by about 0.1 kcal/mol."""
+    uncertain = np.sum((np.asarray(samples) > 0) & (np.asarray(reference_counts) < 36))
+    if uncertain:
+        warnings.warn(f"The volume of {uncertain} visited bins is known to less than 17%, which is 0.1 kcal/mol at 300 K. "
+                      "Increase num_reference, or use wider bins")
+
+
 def proximal_distribution(frames, bins=50, num_reference=500_000, seed=0):
     """Density of the points against the distance to their nearest site.
 
     The volume at each distance has no formula when many sites share the space,
     so it is measured with num_reference evenly spread random points, which are
-    analyzed in the same way. Returns the bin centers and the relative density.
+    analyzed in the same way. Returns the bin centers and the relative density, which
+    is NaN where no random point was found, because the volume is not known there.
     """
     frames = [(points, sites, np.asarray(cell, dtype=float)) for points, sites, cell in frames]
     if not frames:
@@ -68,8 +79,9 @@ def proximal_distribution(frames, bins=50, num_reference=500_000, seed=0):
         nearest_site_distances(random.random((per_frame, 3)) @ cell, sites, cell) for _, sites, cell in frames])
 
     edges = np.linspace(0, distances.max(), bins + 1) if np.isscalar(bins) else np.asarray(bins)
-    found = np.histogram(distances, edges)[0] / len(distances)
-    available = np.histogram(reference, edges)[0] / len(reference)
-    with np.errstate(divide='ignore', invalid='ignore'):
-        density = found / available
+    samples = np.histogram(distances, edges)[0]
+    reference_counts = np.histogram(reference, edges)[0]
+    warn_if_volume_uncertain(reference_counts, samples)
+    available = np.where(reference_counts > 0, reference_counts / len(reference), np.nan)
+    density = samples / len(distances) / available
     return (edges[:-1] + edges[1:]) / 2, density

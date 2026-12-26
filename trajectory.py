@@ -43,6 +43,21 @@ def cell_matrix(cell):
     return cell
 
 
+def follow_cell(cell, previous):
+    """Return the cell with the vectors that continue those of the previous frame.
+
+    LAMMPS replaces a strongly tilted cell by another one of the same lattice, for
+    example b by b - a ("flip"). The atoms do not move, but their fractions of the
+    cell do, so the vectors must stay the same to follow atoms from frame to frame.
+    """
+    if previous is None:
+        return cell
+    combination = np.round(np.dot(previous, np.linalg.inv(cell)))
+    if np.array_equal(combination, np.eye(3)) or round(abs(np.linalg.det(combination))) != 1:
+        return cell
+    return np.dot(combination, cell)
+
+
 def _check_dcd_size(path):
     """Warn if a dcd file was cut off. Only handles the usual layout and ignores others."""
     with open(path, 'rb') as file:
@@ -183,6 +198,7 @@ class Trajectory:
         if not 0 <= start_frame < self.num_frames:
             raise ValueError(f"start_frame is {start_frame}, but the trajectory has {self.num_frames} frames")
         largest_length = largest_angle = 0.0
+        previous = None
         for ts in self.universe.trajectory[start_frame:]:
             if not np.all(np.isfinite(ts.positions)):
                 raise ValueError(f"{self.name}, frame {ts.frame}: some positions are not numbers")
@@ -190,6 +206,8 @@ class Trajectory:
             cell = self.cell_vectors
             if cell is None and need_cell:
                 cell = self.file_cell(ts)
+                if cell is not None:
+                    cell = previous = follow_cell(cell, previous)
             elif cell is not None:
                 try:
                     stored = self.file_cell(ts)
@@ -302,9 +320,14 @@ def unwrap_positions(positions, cells, method='lattice'):
     if cells.ndim == 3 and len(cells) != len(positions):
         raise ValueError(f"There are {len(cells)} cells for {len(positions)} frames")
     if cells.ndim != 3:
-        cells = [cell_matrix(cells)] * len(positions)
+        cells = [cells] * len(positions)
     unwrapper = Unwrapper(method)
-    unwrapped = np.array([unwrapper(frame, cell_matrix(cell)) for frame, cell in zip(positions, cells)])
+    unwrapped = []
+    previous = None
+    for frame, cell in zip(positions, cells):
+        previous = follow_cell(cell_matrix(cell), previous)
+        unwrapped.append(unwrapper(frame, previous))
+    unwrapped = np.array(unwrapped)
     unwrapper.warn_if_ambiguous()
     return unwrapped
 
